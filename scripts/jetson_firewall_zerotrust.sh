@@ -50,6 +50,10 @@ sed -i '/# BEGIN UFW AND DOCKER ZERO-TRUST/,/# END UFW AND DOCKER ZERO-TRUST/d' 
 
 cat >> "$AFTER_RULES" <<EOF
 # BEGIN UFW AND DOCKER ZERO-TRUST
+*raw
+:PREROUTING ACCEPT [0:0]
+-A PREROUTING -i tailscale0 ! -s ${AZURE_VPN_IP}/32 -p tcp --dport ${JETSON_LB_PORT} -j DROP
+COMMIT
 *filter
 :ufw-user-forward - [0:0]
 :DOCKER-USER - [0:0]
@@ -63,9 +67,12 @@ COMMIT
 # END UFW AND DOCKER ZERO-TRUST
 EOF
 
-# Terapkan langsung ke iptables aktif & reload UFW
+# Terapkan langsung ke iptables aktif (table raw mencegah bypass oleh ts-forward/ts-input Tailscale)
 ufw --force enable
 ufw reload
+
+iptables -t raw -F PREROUTING 2>/dev/null || true
+iptables -t raw -A PREROUTING -i tailscale0 ! -s "${AZURE_VPN_IP}/32" -p tcp --dport "${JETSON_LB_PORT}" -j DROP
 
 # Pastikan chain DOCKER-USER di kernel langsung memuat aturan baru tanpa perlu reboot dulu
 iptables -F DOCKER-USER 2>/dev/null || iptables -N DOCKER-USER

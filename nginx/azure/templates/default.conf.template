@@ -37,7 +37,6 @@ server {
 # HTTPS Security Gateway (Port 443 host -> 8443 container)
 server {
     listen 8443 ssl;
-    http2 on;
     server_name ${AZURE_DOMAIN} _;
     server_tokens off;
 
@@ -46,8 +45,9 @@ server {
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_prefer_server_ciphers on;
 
-    # Batas unggahan foto minimal 5 MB (diatur 10 MB agar aman untuk foto > 2 MB)
-    client_max_body_size 10m;
+    # Batas unggahan foto minimal 5 MB (diatur 15 MB + buffer 1 MB agar upload > 2 MB dari 4G lancar)
+    client_max_body_size 15m;
+    client_body_buffer_size 1m;
 
     # Header publik wajib (diletakkan di level server & tidak ditimpa di location
     # agar selalu terkirim pada semua respons termasuk 200, 401, dan 429)

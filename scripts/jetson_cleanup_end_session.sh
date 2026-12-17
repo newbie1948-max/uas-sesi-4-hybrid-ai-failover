@@ -44,6 +44,7 @@ echo "=== [3/4] Mereset UFW & Membersihkan DOCKER-USER ==="
 if [[ -f /etc/ufw/after.rules ]]; then
   sed -i '/# BEGIN UFW AND DOCKER ZERO-TRUST/,/# END UFW AND DOCKER ZERO-TRUST/d' /etc/ufw/after.rules
 fi
+iptables -t raw -F PREROUTING 2>/dev/null || true
 iptables -F DOCKER-USER 2>/dev/null || true
 iptables -A DOCKER-USER -j RETURN 2>/dev/null || true
 
