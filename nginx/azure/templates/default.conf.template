@@ -1,0 +1,148 @@
+# Rate Limiting: maksimal 2 permintaan/detik per IP klien; kelebihan wajib ditolak dengan 429
+limit_req_zone $binary_remote_addr zone=api_rate_limit:10m rate=2r/s;
+limit_req_status 429;
+
+# Two-Tier Hybrid Upstream: Primary Edge Cluster (Jetson via VPN) -> Backup Cloud Engine (Azure lokal)
+upstream inference_cluster {
+    server ${JETSON_VPN_IP}:${JETSON_LB_PORT} max_fails=1 fail_timeout=15s;
+    server cloud-backup:5000 backup;
+    keepalive 16;
+}
+
+upstream dashboard_upstream {
+    server dashboard:8000;
+    keepalive 8;
+}
+
+# HTTP (Port 80 host -> 8080 container): Redirect permanen 301 ke HTTPS
+server {
+    listen 8080;
+    server_name ${AZURE_DOMAIN} _;
+    server_tokens off;
+
+    # Endpoint khusus healthcheck lokal di dalam container
+    location = /nginx-health {
+        access_log off;
+        allow 127.0.0.1;
+        deny all;
+        return 200 "healthy\n";
+    }
+
+    location / {
+        add_header X-UAS-Group "${UAS_GROUP_HEADER}" always;
+        return 301 https://$host$request_uri;
+    }
+}
+
+# HTTPS Security Gateway (Port 443 host -> 8443 container)
+server {
+    listen 8443 ssl;
+    http2 on;
+    server_name ${AZURE_DOMAIN} _;
+    server_tokens off;
+
+    ssl_certificate /etc/nginx/certs/server.crt;
+    ssl_certificate_key /etc/nginx/certs/server.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers on;
+
+    # Batas unggahan foto minimal 5 MB (diatur 10 MB agar aman untuk foto > 2 MB)
+    client_max_body_size 10m;
+
+    # Header publik wajib (diletakkan di level server & tidak ditimpa di location
+    # agar selalu terkirim pada semua respons termasuk 200, 401, dan 429)
+    add_header X-UAS-Group "${UAS_GROUP_HEADER}" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+
+    # Halaman utama Dashboard (Publik)
+    location / {
+        proxy_pass http://dashboard_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 15s;
+    }
+
+    # Panel Admin (Terkunci HTTP Basic Auth)
+    location ^~ /admin {
+        auth_basic "Restricted Admin Area - UAS Sesi 4";
+        auth_basic_user_file /etc/nginx/auth/.htpasswd;
+
+        proxy_pass http://dashboard_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 15s;
+    }
+
+    # Endpoint Inferensi Gambar (Publik, Rate Limited 2r/s -> 429, Injeksi X-Edge-Token, Failover Otomatis)
+    location = /api/predict {
+        limit_req zone=api_rate_limit burst=3 nodelay;
+
+        proxy_pass http://inference_cluster;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Edge-Token "${EDGE_TOKEN}";
+
+        # Failover cepat ke cloud-backup tanpa 502 (termasuk untuk request POST via non_idempotent)
+        proxy_connect_timeout 2s;
+        proxy_send_timeout 20s;
+        proxy_read_timeout 20s;
+        proxy_next_upstream error timeout invalid_header http_500 http_502 http_503 http_504 non_idempotent;
+        proxy_next_upstream_tries 2;
+    }
+
+    # Endpoint Statistik Publik (dibutuhkan oleh index.html, Rate Limited + Injeksi X-Edge-Token)
+    location = /api/stats {
+        limit_req zone=api_rate_limit burst=3 nodelay;
+
+        proxy_pass http://inference_cluster;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Edge-Token "${EDGE_TOKEN}";
+
+        proxy_connect_timeout 2s;
+        proxy_send_timeout 10s;
+        proxy_read_timeout 10s;
+        proxy_next_upstream error timeout invalid_header http_500 http_502 http_503 http_504;
+        proxy_next_upstream_tries 2;
+    }
+
+    # Endpoint Administrasi Statistik: /api/stats/reset & /api/stats/export (Terkunci HTTP Basic Auth)
+    location ~ ^/api/stats/(reset|export)/?$ {
+        auth_basic "Restricted Admin API - UAS Sesi 4";
+        auth_basic_user_file /etc/nginx/auth/.htpasswd;
+
+        proxy_pass http://inference_cluster;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Edge-Token "${EDGE_TOKEN}";
+
+        proxy_connect_timeout 2s;
+        proxy_send_timeout 10s;
+        proxy_read_timeout 10s;
+        proxy_next_upstream error timeout invalid_header http_500 http_502 http_503 http_504 non_idempotent;
+        proxy_next_upstream_tries 2;
+    }
+}

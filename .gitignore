@@ -1,0 +1,41 @@
+# Environment secrets (DILARANG masuk ke GitHub)
+.env
+.env.*
+!.env.jetson.example
+!.env.azure.example
+
+# Sertifikat SSL & Private Key (DILARANG masuk ke GitHub)
+*.crt
+*.key
+*.pem
+*.csr
+nginx/azure/certs/*
+!nginx/azure/certs/.gitkeep
+
+# Kredensial HTTP Basic Auth (DILARANG masuk ke GitHub)
+.htpasswd
+*.htpasswd
+nginx/azure/auth/*
+!nginx/azure/auth/.gitkeep
+
+# Data statistik lokal & lock file (DILARANG masuk ke GitHub)
+data/
+**/data/
+stats.json
+stats.lock
+*.json.tmp.*
+
+# Python & IDE caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.vscode/
+.idea/
+
+# OS & temporary files
+.DS_Store
+Thumbs.db
+*.log

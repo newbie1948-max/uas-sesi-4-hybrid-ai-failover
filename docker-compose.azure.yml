@@ -1,0 +1,92 @@
+services:
+  dashboard:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+    container_name: azure-dashboard
+    restart: always
+    environment:
+      PORT: "8000"
+      GUNICORN_WORKERS: "${DASHBOARD_WORKERS:-2}"
+      GUNICORN_THREADS: "${DASHBOARD_THREADS:-2}"
+    expose:
+      - "8000"
+    networks:
+      - azure_internal
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  cloud-backup:
+    build:
+      context: ./inference-engine
+      dockerfile: Dockerfile
+    container_name: cloud-backup
+    restart: always
+    environment:
+      PORT: "5000"
+      EDGE_TOKEN: "${EDGE_TOKEN:?EDGE_TOKEN wajib diisi di .env}"
+      NODE_ROLE: "${CLOUD_NODE_ROLE:-cloud-backup-azure}"
+      WORKER_ID: "${CLOUD_WORKER_ID:-cloud-backup}"
+      DATA_DIR: "/app/data"
+      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-10}"
+      # Hemat RAM untuk VM Azure 1 GiB (dilengkapi Linux Swap 2 GB)
+      GUNICORN_WORKERS: "${CLOUD_GUNICORN_WORKERS:-1}"
+      GUNICORN_THREADS: "${CLOUD_GUNICORN_THREADS:-2}"
+      ORT_NUM_THREADS: "${CLOUD_ORT_NUM_THREADS:-1}"
+    expose:
+      - "5000"
+    volumes:
+      - cloud_backup_stats_data:/app/data
+    networks:
+      - azure_internal
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  azure-nginx:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    container_name: azure-nginx
+    restart: always
+    depends_on:
+      dashboard:
+        condition: service_healthy
+      cloud-backup:
+        condition: service_healthy
+    environment:
+      AZURE_DOMAIN: "${AZURE_DOMAIN:-_}"
+      JETSON_VPN_IP: "${JETSON_VPN_IP:?JETSON_VPN_IP wajib diisi di .env}"
+      JETSON_LB_PORT: "${JETSON_LB_PORT:-8080}"
+      EDGE_TOKEN: "${EDGE_TOKEN:?EDGE_TOKEN wajib diisi di .env}"
+      UAS_GROUP_HEADER: "${UAS_GROUP_HEADER:-uas-2505110046}"
+      # Batasi envsubst agar hanya mengganti variabel konfigurasi di atas, tidak menyentuh variabel internal Nginx ($host, dll.)
+      NGINX_ENVSUBST_FILTER: "^(AZURE_DOMAIN|JETSON_VPN_IP|JETSON_LB_PORT|EDGE_TOKEN|UAS_GROUP_HEADER)$"
+    ports:
+      - "80:8080"
+      - "443:8443"
+    volumes:
+      - ./nginx/azure/templates/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./nginx/azure/certs:/etc/nginx/certs:ro
+      - ./nginx/azure/auth:/etc/nginx/auth:ro
+    networks:
+      - azure_internal
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/nginx-health"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  cloud_backup_stats_data:
+    name: azure_cloud_backup_stats_data
+
+networks:
+  azure_internal:
+    driver: bridge

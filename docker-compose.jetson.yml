@@ -1,0 +1,92 @@
+services:
+  edge-primary-1:
+    build:
+      context: ./inference-engine
+      dockerfile: Dockerfile
+    container_name: edge-primary-1
+    restart: always
+    environment:
+      PORT: "5000"
+      EDGE_TOKEN: "${EDGE_TOKEN:?EDGE_TOKEN wajib diisi di .env}"
+      NODE_ROLE: "${NODE_ROLE:-primary-jetson}"
+      WORKER_ID: "edge-primary-1"
+      DATA_DIR: "/app/data"
+      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-10}"
+      GUNICORN_WORKERS: "${GUNICORN_WORKERS:-1}"
+      GUNICORN_THREADS: "${GUNICORN_THREADS:-2}"
+      ORT_NUM_THREADS: "${ORT_NUM_THREADS:-4}"
+    expose:
+      - "5000"
+    volumes:
+      - edge_stats_data:/app/data
+      - /sys/devices/virtual/thermal:/sys/devices/virtual/thermal:ro
+    networks:
+      - jetson_internal
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  edge-primary-2:
+    build:
+      context: ./inference-engine
+      dockerfile: Dockerfile
+    container_name: edge-primary-2
+    restart: always
+    environment:
+      PORT: "5000"
+      EDGE_TOKEN: "${EDGE_TOKEN:?EDGE_TOKEN wajib diisi di .env}"
+      NODE_ROLE: "${NODE_ROLE:-primary-jetson}"
+      WORKER_ID: "edge-primary-2"
+      DATA_DIR: "/app/data"
+      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-10}"
+      GUNICORN_WORKERS: "${GUNICORN_WORKERS:-1}"
+      GUNICORN_THREADS: "${GUNICORN_THREADS:-2}"
+      ORT_NUM_THREADS: "${ORT_NUM_THREADS:-4}"
+    expose:
+      - "5000"
+    volumes:
+      - edge_stats_data:/app/data
+      - /sys/devices/virtual/thermal:/sys/devices/virtual/thermal:ro
+    networks:
+      - jetson_internal
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  jetson-nginx:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    container_name: jetson-nginx
+    restart: always
+    depends_on:
+      edge-primary-1:
+        condition: service_healthy
+      edge-primary-2:
+        condition: service_healthy
+    ports:
+      # Port 8080 di host akan dilindungi Zero-Trust Firewall (UFW + DOCKER-USER)
+      # sehingga HANYA IP VPN Azure yang dapat mengaksesnya.
+      - "${JETSON_LB_PORT:-8080}:8080"
+    volumes:
+      - ./nginx/jetson/default.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - jetson_internal
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/nginx-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  edge_stats_data:
+    name: jetson_edge_stats_data
+
+networks:
+  jetson_internal:
+    driver: bridge

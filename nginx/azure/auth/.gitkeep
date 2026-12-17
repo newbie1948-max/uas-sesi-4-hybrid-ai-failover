@@ -1,0 +1,2 @@
+# Direktori ini menyimpan file .htpasswd untuk HTTP Basic Auth secara lokal di VM Azure.
+# File .htpasswd dikecualikan di .gitignore dan tidak boleh masuk ke GitHub.

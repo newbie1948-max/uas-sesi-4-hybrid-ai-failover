@@ -1,0 +1,2 @@
+# Direktori ini menyimpan sertifikat SSL self-signed (server.crt & server.key) secara lokal di VM Azure.
+# File sertifikat (*.crt, *.key) dikecualikan di .gitignore dan tidak boleh masuk ke GitHub.
